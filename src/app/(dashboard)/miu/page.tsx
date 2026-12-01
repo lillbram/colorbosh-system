@@ -10,7 +10,7 @@ export default async function MiuPage() {
   await requireRole("owner");
   return (
     <>
-      <Header title="Miu" subtitle="Tanya dan minta insight dengan bahasa biasa. Saat ini hanya membaca data." />
+      <Header title="Miu" subtitle="Tanya, minta insight, atau minta Miu mencatat. Tidak ada yang tersimpan sebelum Anda konfirmasi." />
       <main className="flex-1 p-4 md:p-6">
         <MiuChat enabled={miuEnabled()} />
       </main>

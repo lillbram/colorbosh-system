@@ -1,13 +1,14 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { Fragment, useRef, useState, useTransition } from "react";
 import { Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { trimHistory, type ChatMessage } from "@/lib/miu/history";
+import { trimHistory, withCardNotes, type ChatMessage } from "@/lib/miu/history";
 import { cn } from "@/lib/utils";
-import { askMiu } from "./actions";
+import { askMiu, cancelMiu, confirmMiu } from "./actions";
+import { MiuCard, type ChatCard } from "./miu-card";
 
 const EXAMPLES = [
   "Berapa laba bersih bulan lalu?",
@@ -15,7 +16,10 @@ const EXAMPLES = [
   "Produk apa yang paling untung bulan lalu?",
   "Pengeluaran terbesar bulan lalu apa saja?",
   "Stok apa yang mau habis?",
+  "Catat uang keluar 50rb untuk beli lakban",
 ];
+
+type Entry = ChatMessage & { cards?: ChatCard[] };
 
 /** Renders **bold** only; everything else stays plain text (never raw HTML). */
 function Answer({ text }: { text: string }) {
@@ -29,7 +33,7 @@ function Answer({ text }: { text: string }) {
 }
 
 export function MiuChat({ enabled }: { enabled: boolean }) {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<Entry[]>([]);
   const [input, setInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -38,20 +42,44 @@ export function MiuChat({ enabled }: { enabled: boolean }) {
   function send(text: string) {
     const question = text.trim();
     if (!question || isPending) return;
-    const next: ChatMessage[] = [...messages, { role: "user", content: question }];
+    const next: Entry[] = [...messages, { role: "user", content: question }];
     setMessages(next);
     setInput("");
     setError(null);
     startTransition(async () => {
       try {
-        const res = await askMiu(trimHistory(next));
-        if (res.ok) setMessages((m) => [...m, { role: "assistant", content: res.answer }]);
-        else setError(res.error);
+        const history = next.map((m) => ({ role: m.role, content: withCardNotes(m.content, m.cards) }));
+        const res = await askMiu(trimHistory(history));
+        if (res.ok) {
+          const cards = res.cards.map(({ id, card }): ChatCard => ({ id, card, title: card.title, status: "pending" }));
+          setMessages((m) => [...m, { role: "assistant", content: res.answer, cards }]);
+        } else setError(res.error);
       } catch {
         setError("Koneksi terputus. Coba kirim lagi.");
       }
       setTimeout(() => bottom.current?.scrollIntoView({ behavior: "smooth" }), 50);
     });
+  }
+
+  function updateCard(id: string, change: Partial<ChatCard>) {
+    setMessages((all) =>
+      all.map((m) => (m.cards ? { ...m, cards: m.cards.map((c) => (c.id === id ? { ...c, ...change } : c)) } : m))
+    );
+  }
+
+  async function decide(id: string, action: "confirm" | "cancel") {
+    updateCard(id, { busy: true });
+    try {
+      const res = await (action === "confirm" ? confirmMiu(id) : cancelMiu(id));
+      const status = !res.ok ? "failed" : action === "confirm" ? "done" : "cancelled";
+      updateCard(id, { busy: false, status, message: res.message });
+    } catch {
+      updateCard(id, {
+        busy: false,
+        status: "failed",
+        message: "Koneksi terputus. Cek dulu di menu terkait sebelum mencoba lagi.",
+      });
+    }
   }
 
   if (!enabled) {
@@ -94,15 +122,19 @@ export function MiuChat({ enabled }: { enabled: boolean }) {
       )}
 
       {messages.map((m, i) => (
-        <div
-          key={i}
-          className={cn(
-            "max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm",
-            m.role === "user" ? "self-end bg-primary-500 text-white" : "self-start bg-white text-ink shadow-sm"
-          )}
-        >
-          {m.role === "assistant" ? <Answer text={m.content} /> : m.content}
-        </div>
+        <Fragment key={i}>
+          <div
+            className={cn(
+              "max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm",
+              m.role === "user" ? "self-end bg-primary-500 text-white" : "self-start bg-white text-ink shadow-sm"
+            )}
+          >
+            {m.role === "assistant" ? <Answer text={m.content} /> : m.content}
+          </div>
+          {m.cards?.map((c) => (
+            <MiuCard key={c.id} item={c} onDecide={(action) => decide(c.id, action)} />
+          ))}
+        </Fragment>
       ))}
       {isPending && <p className="self-start text-sm text-muted">Miu sedang mengecek data…</p>}
       {error && <p className="text-sm text-danger">{error}</p>}
@@ -118,7 +150,7 @@ export function MiuChat({ enabled }: { enabled: boolean }) {
         <Input
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Tanya Miu…"
+          placeholder="Tanya atau minta Miu mencatat…"
           maxLength={500}
           className="bg-white"
         />
