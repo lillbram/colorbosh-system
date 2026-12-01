@@ -18,6 +18,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { formatIDR } from "@/lib/format";
 import { resolveCashRows, TEMPLATE_HEADERS, type ResolvedRow } from "@/lib/cash-import";
+import { readCashSheet } from "@/lib/cash-sheet";
 import { bulkImportCashTransactions } from "../actions";
 
 type Account = { id: string; name: string };
@@ -99,9 +100,7 @@ export function BulkImportForm({
     const reader = new FileReader();
     reader.onload = (e) => {
       const data = e.target?.result;
-      const workbook = XLSX.read(data, { type: "array", cellDates: true });
-      const sheet = workbook.Sheets["Template"] ?? workbook.Sheets[workbook.SheetNames[0]];
-      const json = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" });
+      const json = readCashSheet(data as ArrayBuffer);
       if (json.length === 0) {
         setError("File kosong atau format tidak dikenali");
         setRawRows([]);
