@@ -4,9 +4,10 @@ import { useEffect, useState, useTransition } from "react";
 import { AlertTriangle, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { generateRecap, type Recap } from "@/app/(dashboard)/ask/actions";
+import { generateRecap } from "@/app/(dashboard)/miu/actions";
+import type { Recap } from "@/lib/miu/agent";
 
-const KEY = "recap.v1";
+const KEY = "recap.v2";
 
 /** Owner-only "Ringkasan Harian": generated on demand, cached in the browser for the day to avoid repeat cost. */
 export function RecapCard({ enabled, today }: { enabled: boolean; today: string }) {
@@ -50,7 +51,7 @@ export function RecapCard({ enabled, today }: { enabled: boolean; today: string 
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
         {!enabled && (
-          <p className="text-muted">Belum aktif — butuh ANTHROPIC_API_KEY di pengaturan server.</p>
+          <p className="text-muted">Belum aktif — butuh HELIPOD_AI_KEY di pengaturan server.</p>
         )}
         {error && <p className="text-danger">{error}</p>}
         {!recap && enabled && !error && !isPending && (
