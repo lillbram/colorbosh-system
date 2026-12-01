@@ -11,7 +11,7 @@ import { withAudit } from "@/lib/audit";
 import { analyze, type ReceiptAnalysis } from "@/lib/receipt-analysis";
 import { saveReceipt } from "@/lib/receipt-save";
 import { downloadProof, MAX_PROOF_BYTES, PROOF_MIME_TYPES, uploadProof } from "@/lib/proof-storage";
-import { claudeVisionEnabled, extractReceiptWithClaude } from "@/lib/receipt-claude";
+import { extractReceipt, receiptVisionEnabled } from "@/lib/receipt-vision";
 import type { ExtractedReceipt } from "@/lib/receipt-parser";
 
 const PATH_RE = /^\d{4}\/\d{2}\/[\w-]+\.(jpg|png|webp)$/;
@@ -28,7 +28,7 @@ export type ScanResult =
     }
   | { ok: false; error: string };
 
-/** Uploads the photo (or reuses an inbox path from the share target) and reads it with Claude when a key is set. */
+/** Uploads the photo (or reuses an inbox path from the share target) and reads it with the AI model when a key is set. */
 export async function scanReceipt(formData: FormData): Promise<ScanResult> {
   const userId = await getCurrentUserId();
   if (!userId) return { ok: false, error: "Sesi tidak valid, silakan masuk ulang" };
@@ -54,8 +54,8 @@ export async function scanReceipt(formData: FormData): Promise<ScanResult> {
     }
 
     let extracted: ExtractedReceipt | null = null;
-    if (claudeVisionEnabled() && (PROOF_MIME_TYPES as readonly string[]).includes(mime)) {
-      extracted = await extractReceiptWithClaude(bytes, mime as (typeof PROOF_MIME_TYPES)[number]);
+    if (receiptVisionEnabled() && (PROOF_MIME_TYPES as readonly string[]).includes(mime)) {
+      extracted = await extractReceipt(bytes, mime as (typeof PROOF_MIME_TYPES)[number], userId);
     }
     return { ok: true, path, extracted, analysis: extracted ? await analyze(extracted) : null };
   } catch (err) {

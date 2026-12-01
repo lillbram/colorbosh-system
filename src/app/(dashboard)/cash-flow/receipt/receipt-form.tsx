@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MoneyInput } from "@/components/forms/money-input";
 import { formatDate, formatIDR } from "@/lib/format";
+import { describeReceipt } from "@/lib/receipt-describe";
 import { resizeImage } from "@/lib/resize-image";
 import { scanReceiptImageFull, type ExtractedReceipt } from "@/lib/receipt-parser";
 import { cn } from "@/lib/utils";
@@ -36,12 +37,12 @@ export function ReceiptForm({
   accounts,
   categories,
   inbox,
-  readsWithClaude,
+  readsWithAi,
 }: {
   accounts: Option[];
   categories: Category[];
   inbox: { path: string; url: string } | null;
-  readsWithClaude: boolean;
+  readsWithAi: boolean;
 }) {
   const router = useRouter();
   const [phase, setPhase] = useState<"pick" | "reading" | "review">("pick");
@@ -59,7 +60,7 @@ export function ReceiptForm({
   async function readReceipt(file: File | null, existingPath?: string) {
     setError(null);
     setPhase("reading");
-    setStatus(readsWithClaude ? "Membaca bukti transfer…" : "Mengunggah foto…");
+    setStatus(readsWithAi ? "Membaca bukti transfer…" : "Mengunggah foto…");
 
     const form = new FormData();
     if (existingPath) form.set("existingPath", existingPath);
@@ -74,7 +75,7 @@ export function ReceiptForm({
     let extracted = scan.extracted;
     let analysis = scan.analysis;
     if (!extracted || !analysis) {
-      // No API key (or Claude couldn't read it): OCR in the browser instead.
+      // No API key (or the model couldn't read it): OCR in the browser instead.
       setStatus("Membaca di browser… bisa 10–20 detik pada pertama kali.");
       try {
         const source = file ?? (await (await fetch(inbox!.url)).blob());
@@ -120,18 +121,7 @@ export function ReceiptForm({
   const filteredCategories = categories.filter((c) => c.kind === (direction === "in" ? "income" : "expense"));
   const selectedCategory = categories.find((c) => c.id === categoryId);
 
-  const defaultDescription = draft
-    ? [
-        draft.extracted.direction === "out" && draft.extracted.recipientName
-          ? `Transfer ke ${draft.extracted.recipientName}`
-          : draft.extracted.senderName
-            ? `Transfer dari ${draft.extracted.senderName}`
-            : "Transfer",
-        draft.extracted.note,
-      ]
-        .filter(Boolean)
-        .join(" - ")
-    : "";
+  const defaultDescription = draft ? describeReceipt(draft.extracted) : "";
 
   return (
     <div className="mx-auto max-w-xl space-y-4">

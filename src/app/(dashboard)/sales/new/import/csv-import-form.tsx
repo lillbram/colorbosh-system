@@ -25,15 +25,13 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { parseJakartaDateTime } from "@/lib/tiktok-returns";
-import { parseMoney } from "@/lib/brimo-statement";
+import { detectMapping, mergeOrderRows, resolveOrderRows, type FieldKey } from "@/lib/order-import";
 import { formatDate, formatIDR } from "@/lib/format";
 import { getLiveOverlap, importSalesCsv } from "../../actions";
 
 type Option = { id: string; name: string };
 type ProductOption = Option & { sku: string | null };
 
-type FieldKey = "orderRef" | "entryDate" | "sku" | "qty" | "grossAmount";
 
 const FIELD_LABEL: Record<FieldKey, string> = {
   orderRef: "No. Order",
@@ -42,45 +40,6 @@ const FIELD_LABEL: Record<FieldKey, string> = {
   qty: "Qty",
   grossAmount: "Total Bruto",
 };
-
-const AUTO_DETECT: Record<FieldKey, string[]> = {
-  orderRef: ["order id", "order_id", "no order", "order number", "no. pesanan", "id pesanan"],
-  entryDate: ["order date", "tanggal", "date", "created time", "waktu pesanan dibuat", "waktu dibuat"],
-  sku: ["sku", "seller sku", "sku induk", "sku reference no.", "sku penjual"],
-  qty: ["qty", "quantity", "jumlah"],
-  grossAmount: ["total", "amount", "total harga produk", "order amount", "harga"],
-};
-
-// TikTok Seller Center order export — column names are fixed, so one click maps them all.
-// Gross = price after seller discount (what the buyer actually paid for the item).
-const TIKTOK_PRESET: Record<FieldKey, string[]> = {
-  orderRef: ["order id", "id pesanan"],
-  entryDate: ["created time", "waktu dibuat", "waktu pesanan dibuat"],
-  sku: ["seller sku", "sku penjual"],
-  qty: ["quantity", "jumlah"],
-  grossAmount: ["sku subtotal after discount", "subtotal sku setelah diskon", "subtotal setelah diskon penjual"],
-};
-const STATUS_COLUMNS = ["order status", "status pesanan"];
-const CANCELLED = /cancel|batal/i;
-
-function autoDetectColumn(headers: string[], field: FieldKey): string {
-  const candidates = AUTO_DETECT[field];
-  const match = headers.find((h) => candidates.includes(h.toLowerCase().trim()));
-  return match ?? "";
-}
-
-function normalizeDate(value: string): string {
-  // TikTok exports dd/MM/yyyy HH:mm:ss (Jakarta); `new Date()` would read it as MM/dd.
-  const jakarta = parseJakartaDateTime(value);
-  if (jakarta) return jakarta.slice(0, 10);
-  const d = new Date(value);
-  if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
-  return "";
-}
-
-function detect(headers: string[], candidates: string[]): string {
-  return headers.find((h) => candidates.includes(h.toLowerCase().trim())) ?? "";
-}
 
 export function CsvImportForm({
   channels,
@@ -116,25 +75,10 @@ export function CsvImportForm({
     return map;
   }, [products]);
 
-  const resolvedRows = useMemo(() => {
-    if (!mapping.orderRef || !mapping.entryDate || !mapping.sku || !mapping.qty || !mapping.grossAmount) {
-      return [];
-    }
-    return rawRows.map((row) => {
-      const skuValue = String(row[mapping.sku] ?? "").toLowerCase().trim();
-      const productId = skuToProductId.get(skuValue);
-      const entryDate = normalizeDate(String(row[mapping.entryDate] ?? ""));
-      const qty = Number(row[mapping.qty]);
-      const grossAmount = parseMoney(row[mapping.grossAmount]) ?? 0;
-      const orderRef = String(row[mapping.orderRef] ?? "").trim();
-      const statusCol = detect(headers, STATUS_COLUMNS);
-      const cancelled = skipCancelled && statusCol !== "" && CANCELLED.test(String(row[statusCol] ?? ""));
-
-      const valid = Boolean(productId) && Boolean(entryDate) && qty > 0 && orderRef !== "" && !cancelled;
-
-      return { orderRef, entryDate, productId, qty, grossAmount, skuValue, valid, cancelled };
-    });
-  }, [rawRows, mapping, skuToProductId, headers, skipCancelled]);
+  const resolvedRows = useMemo(
+    () => resolveOrderRows(rawRows, mapping, skuToProductId, headers, skipCancelled),
+    [rawRows, mapping, skuToProductId, headers, skipCancelled]
+  );
 
   const validCount = resolvedRows.filter((r) => r.valid).length;
   const cancelledCount = resolvedRows.filter((r) => r.cancelled).length;
@@ -193,40 +137,14 @@ export function CsvImportForm({
     setHeaders(detectedHeaders);
     setRawRows(rows);
     // TikTok preset first (exact Seller Center columns), generic auto-detect as the fallback.
-    const preset = Object.fromEntries(
-      (Object.keys(TIKTOK_PRESET) as FieldKey[]).map((f) => [f, detect(detectedHeaders, TIKTOK_PRESET[f])])
-    ) as Record<FieldKey, string>;
-    const presetComplete = Object.values(preset).every(Boolean);
-    setTiktokPreset(presetComplete);
-    setMapping(
-      presetComplete
-        ? preset
-        : {
-            orderRef: autoDetectColumn(detectedHeaders, "orderRef"),
-            entryDate: autoDetectColumn(detectedHeaders, "entryDate"),
-            sku: autoDetectColumn(detectedHeaders, "sku"),
-            qty: autoDetectColumn(detectedHeaders, "qty"),
-            grossAmount: autoDetectColumn(detectedHeaders, "grossAmount"),
-          }
-    );
+    const detected = detectMapping(detectedHeaders);
+    setTiktokPreset(detected.tiktok);
+    setMapping(detected.mapping);
   }
 
   function handleImport() {
     setError(null);
-    // One order can list the same product on several SKU lines; the database keeps one row
-    // per (channel, order, product), so merge them here instead of silently dropping the rest.
-    const merged = new Map<string, { orderRef: string; entryDate: string; productId: string; qty: number; grossAmount: number }>();
-    for (const r of resolvedRows.filter((r) => r.valid)) {
-      const key = `${r.orderRef}|${r.productId}`;
-      const prev = merged.get(key);
-      if (prev) {
-        prev.qty += r.qty;
-        prev.grossAmount += r.grossAmount;
-      } else {
-        merged.set(key, { orderRef: r.orderRef, entryDate: r.entryDate, productId: r.productId!, qty: r.qty, grossAmount: r.grossAmount });
-      }
-    }
-    const validRows = [...merged.values()];
+    const validRows = mergeOrderRows(resolvedRows);
 
     if (validRows.length === 0) {
       setError("Tidak ada baris valid untuk diimpor. Cek pemetaan kolom dan SKU produk.");

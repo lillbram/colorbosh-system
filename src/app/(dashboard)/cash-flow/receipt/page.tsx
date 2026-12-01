@@ -2,11 +2,13 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { accounts, categories } from "@/db/schema";
 import { Header } from "@/components/layout/header";
-import { claudeVisionEnabled } from "@/lib/receipt-claude";
+import { receiptVisionEnabled } from "@/lib/receipt-vision";
 import { getSignedProofUrl } from "@/lib/proof-storage";
 import { ReceiptForm } from "./receipt-form";
 
 export const dynamic = "force-dynamic";
+// Reading the photo waits on the AI model.
+export const maxDuration = 60;
 
 const INBOX_RE = /^\d{4}\/\d{2}\/[\w-]+\.(jpg|png|webp)$/;
 
@@ -32,7 +34,7 @@ export default async function ReceiptPage({
           accounts={accountList}
           categories={categoryList}
           inbox={inboxPath && inboxUrl ? { path: inboxPath, url: inboxUrl } : null}
-          readsWithClaude={claudeVisionEnabled()}
+          readsWithAi={receiptVisionEnabled()}
         />
       </main>
     </>

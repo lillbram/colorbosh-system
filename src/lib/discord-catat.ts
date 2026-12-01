@@ -9,7 +9,7 @@ import { lockedMonthError } from "@/lib/month-lock";
 import { todayJakarta } from "@/lib/period";
 import { MAX_PROOF_BYTES, PROOF_MIME_TYPES, uploadProof } from "@/lib/proof-storage";
 import { analyze, type ReceiptAnalysis } from "@/lib/receipt-analysis";
-import { claudeVisionEnabled, extractReceiptWithClaude } from "@/lib/receipt-claude";
+import { extractReceipt, receiptVisionEnabled } from "@/lib/receipt-vision";
 import type { ExtractedReceipt } from "@/lib/receipt-parser";
 import { saveReceipt } from "@/lib/receipt-save";
 
@@ -72,7 +72,7 @@ export type CatatReply = { content: string; components?: unknown[] };
 export async function prepareCatat(att: DiscordAttachment, discordUserId: string): Promise<CatatReply> {
   const isExcel = att.content_type?.startsWith(XLSX_MIME) || /\.xlsx$/i.test(att.filename ?? "");
   if (isExcel) return prepareExcel(att, discordUserId);
-  if (!claudeVisionEnabled()) return { content: "Pembaca gambar belum aktif (ANTHROPIC_API_KEY belum diisi di Vercel)." };
+  if (!receiptVisionEnabled()) return { content: "Pembaca gambar belum aktif (ANTHROPIC_API_KEY belum diisi di Vercel)." };
 
   const mime = att.content_type?.split(";")[0] ?? "";
   if (!(PROOF_MIME_TYPES as readonly string[]).includes(mime)) {
@@ -93,7 +93,7 @@ export async function prepareCatat(att: DiscordAttachment, discordUserId: string
   const bytes = Buffer.from(await res.arrayBuffer());
   if (bytes.length > MAX_PROOF_BYTES) return { content: "Foto terlalu besar (maksimal 5 MB)." };
 
-  const extracted = await extractReceiptWithClaude(bytes, mime as (typeof PROOF_MIME_TYPES)[number]);
+  const extracted = await extractReceipt(bytes, mime as (typeof PROOF_MIME_TYPES)[number]);
   if (!extracted || !extracted.amount) return { content: "Foto tidak bisa dibaca sebagai bukti transfer. Coba foto yang lebih jelas." };
 
   const analysis = await analyze(extracted);
