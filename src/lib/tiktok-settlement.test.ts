@@ -38,3 +38,10 @@ test("allocateFee splits by gross and always sums to the fee", () => {
   assert.deepEqual(allocateFee(500, [0, 0]), [500, 0]);
   assert.deepEqual(allocateFee(500, []), []);
 });
+
+test("rows of the same order are added together", () => {
+  const rows = parseSettlementRows([row("5784012345678901234", "-45.000"), row("5784012345678901234", "-7.000")]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].fee, 52000);
+  assert.equal(rows[0].subtotal, 102000);
+});

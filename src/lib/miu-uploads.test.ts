@@ -119,3 +119,22 @@ test("unknown files are refused", () => {
   assert.match(readUpload("a.csv", csv([["foo", "bar"], ["1", "2"]]), lookups).error!, /tidak dikenali/);
   assert.match(readUpload("a.pdf", new Uint8Array(), lookups).error!, /Format/);
 });
+
+test("a file that declares fewer rows than it holds is still read in full", () => {
+  const cells = (id: string) => [id, "Pesanan", "", "2026/11/06", "", "48000", "", "55000", "", "", "", "", "", "", "-7000"];
+  const bytes = xlsx({ "Detail pesanan": [["ID Pesanan/Penyesuaian"], cells("576461234567890123"), cells("576461234567890124")] });
+
+  // TikTok writes a <dimension> that stops early.
+  const zip = XLSX.CFB.read(bytes, { type: "array" });
+  const sheet = XLSX.CFB.find(zip, "/xl/worksheets/sheet1.xml")!;
+  const xml = new TextDecoder().decode(sheet.content as Uint8Array);
+  const short = xml.replace(/<dimension ref="[^"]*"\/>/, '<dimension ref="A1:O2"/>');
+  assert.notEqual(short, xml);
+  sheet.content = Buffer.from(short);
+  sheet.size = sheet.content.length;
+  const patched = new Uint8Array(XLSX.CFB.write(zip, { fileType: "zip", type: "array" }) as unknown as ArrayBuffer);
+
+  const data = read("penyelesaian.xlsx", patched);
+  assert.equal(data.kind, "settlement");
+  assert.equal(data.kind === "settlement" && data.rows.length, 2);
+});

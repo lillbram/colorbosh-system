@@ -1,7 +1,7 @@
 "use server";
 
 import { z } from "zod";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db, withTransaction } from "@/db";
 import { salesEntries } from "@/db/schema";
@@ -50,17 +50,22 @@ export async function applyTikTokSettlement(payload: z.input<typeof payloadSchem
   try {
     await withTransaction(async (tx) => {
       const t = tx as unknown as typeof db;
+      // One query for the whole file: a quarterly report holds over a thousand orders.
+      const found = await t
+        .select({ id: salesEntries.id, orderRef: salesEntries.orderRef, gross: salesEntries.grossAmount })
+        .from(salesEntries)
+        .where(
+          and(
+            eq(salesEntries.channelId, channelId),
+            inArray(salesEntries.orderRef, rows.map((r) => r.orderRef)),
+            eq(salesEntries.isDeleted, false)
+          )
+        );
+      const byOrder = new Map<string, typeof found>();
+      for (const e of found) byOrder.set(e.orderRef!, [...(byOrder.get(e.orderRef!) ?? []), e]);
+
       for (const r of rows) {
-        const entries = await t
-          .select({ id: salesEntries.id, gross: salesEntries.grossAmount })
-          .from(salesEntries)
-          .where(
-            and(
-              eq(salesEntries.channelId, channelId),
-              eq(salesEntries.orderRef, r.orderRef),
-              eq(salesEntries.isDeleted, false)
-            )
-          );
+        const entries = byOrder.get(r.orderRef) ?? [];
         if (entries.length === 0) {
           unmatched.push(r.orderRef);
           continue;

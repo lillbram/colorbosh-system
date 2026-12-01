@@ -113,7 +113,7 @@ export function CsvImportForm({
       const reader = new FileReader();
       reader.onload = (e) => {
         const data = e.target?.result;
-        const workbook = XLSX.read(data, { type: "array" });
+        const workbook = XLSX.read(data, { type: "array", nodim: true });
         const sheet = workbook.Sheets[workbook.SheetNames[0]];
         const json = XLSX.utils.sheet_to_json<Record<string, string>>(sheet, { defval: "" });
         applyParsedRows(json);
