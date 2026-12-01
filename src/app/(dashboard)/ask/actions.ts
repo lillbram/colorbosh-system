@@ -154,7 +154,8 @@ export async function askFinance(
     }
     await logAiUsage(userId, "ask_finance", { input_tokens: inputTokens, output_tokens: outputTokens });
     return { ok: false, error: "Pertanyaannya terlalu rumit. Coba pecah jadi pertanyaan lebih kecil." };
-  } catch {
+  } catch (err) {
+    console.error("askFinance failed:", err);
     return { ok: false, error: "Gagal menjawab. Coba lagi nanti." };
   }
 }
