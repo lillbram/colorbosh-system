@@ -10,6 +10,22 @@ export async function savePending(userId: string, payload: Payload): Promise<str
   return row.id;
 }
 
+/** The payload of a card that can still be confirmed, without claiming it. */
+export async function readPending(id: string, userId: string): Promise<Payload | null> {
+  const [row] = await db
+    .select({ payload: miuPending.payload })
+    .from(miuPending)
+    .where(
+      and(
+        eq(miuPending.id, id),
+        eq(miuPending.userId, userId),
+        eq(miuPending.status, "pending"),
+        gt(miuPending.createdAt, sql`now() - make_interval(mins => ${PENDING_MINUTES})`)
+      )
+    );
+  return row ? (row.payload as Payload) : null;
+}
+
 /**
  * Moves a pending row to `to` in one statement, so a double click or an old
  * card can never run twice. Returns the payload only to the caller that won.

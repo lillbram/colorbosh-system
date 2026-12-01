@@ -34,10 +34,11 @@ export function readUpload(name: string, bytes: Uint8Array, lookups: Lookups): R
     records = parsed.data;
     headers = parsed.meta.fields ?? [];
   } else {
-    workbook = XLSX.read(bytes, { type: "array" });
+    // nodim: TikTok files declare fewer rows than they hold, so size the sheet from its cells.
+    workbook = XLSX.read(bytes, { type: "array", nodim: true });
     if (workbook.SheetNames.some((n) => n.trim().toLowerCase() === "detail pesanan")) {
       // Cells are text in this workbook; formatted strings keep long order ids exact.
-      const raw = XLSX.read(bytes, { type: "array", raw: true });
+      const raw = XLSX.read(bytes, { type: "array", raw: true, nodim: true });
       const sheet = raw.SheetNames.find((n) => n.trim().toLowerCase() === "detail pesanan")!;
       const grid = XLSX.utils.sheet_to_json<unknown[]>(raw.Sheets[sheet], { header: 1, raw: false, defval: "" });
       const rows = parseSettlementRows(grid);
@@ -54,7 +55,7 @@ export function readUpload(name: string, bytes: Uint8Array, lookups: Lookups): R
   if (lower.has("return order id")) {
     const source = workbook
       ? XLSX.utils.sheet_to_json<Record<string, unknown>>(
-          XLSX.read(bytes, { type: "array", cellDates: false }).Sheets[workbook.SheetNames[0]],
+          XLSX.read(bytes, { type: "array", cellDates: false, nodim: true }).Sheets[workbook.SheetNames[0]],
           { raw: false, defval: "" }
         )
       : records;

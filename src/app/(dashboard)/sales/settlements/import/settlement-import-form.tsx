@@ -30,7 +30,8 @@ export function SettlementImportForm({ channels }: { channels: Channel[] }) {
     setResult(null);
     setNote(null);
     // Cells are text in this workbook; reading rows as formatted strings keeps long order ids exact.
-    const wb = XLSX.read(await file.arrayBuffer(), { type: "array", raw: true });
+    // nodim: TikTok files declare fewer rows than they hold.
+    const wb = XLSX.read(await file.arrayBuffer(), { type: "array", raw: true, nodim: true });
     const name = wb.SheetNames.find((n) => n.trim().toLowerCase() === "detail pesanan");
     if (!name) {
       setRows([]);

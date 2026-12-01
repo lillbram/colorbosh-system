@@ -2,7 +2,7 @@
  * Tools that prepare records. They only read the database and return a plan;
  * saving happens later in execute.ts, after the owner presses Konfirmasi.
  */
-import { and, desc, eq, gte, ilike, inArray, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, ilike, inArray, lte, ne, or, sql } from "drizzle-orm";
 import type OpenAI from "openai";
 import { z } from "zod";
 import { db } from "@/db";
@@ -14,12 +14,15 @@ import {
   monthClosings,
   products,
   salesEntries,
+  salesReturns,
   stockMovements,
 } from "@/db/schema";
 import { redactNumbers } from "@/lib/miu/compare";
 import {
   cashConfirmInput,
+  cancelSaleInput,
   cashEditInput,
+  planCancelSale,
   planCash,
   planCashConfirm,
   planCashEdit,
@@ -28,6 +31,7 @@ import {
   type CashRow,
   type Catalog,
   type Plan,
+  type SaleLine,
 } from "@/lib/miu/plan";
 import { formatIDR } from "@/lib/format";
 import { monthLabel, todayJakarta } from "@/lib/period";
@@ -124,7 +128,143 @@ export const WRITE_TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     { transactionId: str("id dari find_cash_transactions") },
     ["transactionId"]
   ),
+  tool(
+    "find_sales",
+    "Cari penjualan yang masih aktif beserta id-nya, terbaru dulu. Pakai sebelum membatalkan.",
+    {
+      start: str("YYYY-MM-DD, opsional"),
+      end: str("YYYY-MM-DD, opsional"),
+      product: str("Bagian nama produk, opsional"),
+      channel: str("Bagian nama channel, opsional"),
+    }
+  ),
+  tool(
+    "propose_cancel_sale",
+    "Siapkan pembatalan penjualan (salah input atau pesanan batal). TIDAK membatalkan apa pun: pemilik harus mengetik ulang nominal di kartu.",
+    {
+      saleId: str("id dari find_sales"),
+      wholeOrder: { type: "boolean", description: "true = seluruh order Kasir (POS) itu" },
+    },
+    ["saleId"]
+  ),
 ];
+
+const likeText = (value: string) => `%${value.replace(/[\\%_]/g, "\\$&")}%`;
+
+const saleColumns = {
+  id: salesEntries.id,
+  date: salesEntries.entryDate,
+  productId: salesEntries.productId,
+  productName: products.name,
+  channelName: channels.name,
+  channelId: salesEntries.channelId,
+  qty: salesEntries.qty,
+  gross: salesEntries.grossAmount,
+  discount: salesEntries.discount,
+  source: salesEntries.source,
+  orderRef: salesEntries.orderRef,
+  isDeleted: salesEntries.isDeleted,
+  isReturned: salesEntries.isReturned,
+};
+
+const findSalesInput = z.object({
+  start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  end: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  product: z.string().max(100).optional(),
+  channel: z.string().max(100).optional(),
+});
+
+async function findSales(raw: unknown) {
+  const f = findSalesInput.parse(raw);
+  const rows = await db
+    .select(saleColumns)
+    .from(salesEntries)
+    .leftJoin(products, eq(products.id, salesEntries.productId))
+    .leftJoin(channels, eq(channels.id, salesEntries.channelId))
+    .where(
+      and(
+        eq(salesEntries.isDeleted, false),
+        eq(salesEntries.isReturned, false),
+        f.start ? gte(salesEntries.entryDate, f.start) : undefined,
+        f.end ? lte(salesEntries.entryDate, f.end) : undefined,
+        f.product ? ilike(products.name, likeText(f.product)) : undefined,
+        f.channel ? ilike(channels.name, likeText(f.channel)) : undefined
+      )
+    )
+    .orderBy(desc(salesEntries.entryDate), desc(salesEntries.createdAt))
+    .limit(20);
+  // Order numbers stay on the server; the model only needs to know which rows belong together.
+  const groups = new Map<string, number>();
+  return {
+    maksimal: 20,
+    penjualan: rows.map((r) => {
+      const key = r.source === "pos" && r.orderRef ? r.orderRef : null;
+      if (key && !groups.has(key)) groups.set(key, groups.size + 1);
+      return {
+        id: r.id,
+        tanggal: r.date,
+        produk: r.productName?.trim() ?? "(tanpa produk)",
+        channel: r.channelName,
+        qty: r.qty,
+        total: Number(r.gross) - Number(r.discount ?? 0),
+        sumber: r.source,
+        orderKasir: key ? groups.get(key) : null,
+      };
+    }),
+  };
+}
+
+/** The chosen sale plus the other rows of its cashier order, with what a cancel would restock. */
+export async function loadSaleLines(id: string): Promise<SaleLine[]> {
+  const base = () =>
+    db
+      .select(saleColumns)
+      .from(salesEntries)
+      .leftJoin(products, eq(products.id, salesEntries.productId))
+      .leftJoin(channels, eq(channels.id, salesEntries.channelId));
+  const [target] = await base().where(eq(salesEntries.id, id));
+  if (!target) return [];
+  const rows =
+    target.source === "pos" && target.orderRef ? await base().where(eq(salesEntries.orderRef, target.orderRef)) : [target];
+
+  const ids = rows.map((r) => r.id);
+  const [taken, returns] = await Promise.all([
+    db
+      .select({ refId: stockMovements.refId, qty: stockMovements.qty })
+      .from(stockMovements)
+      .where(and(eq(stockMovements.refType, "sales_entry"), eq(stockMovements.type, "sale_out"), inArray(stockMovements.refId, ids))),
+    db
+      .select({ entryId: salesReturns.salesEntryId, orderId: salesReturns.externalOrderId, productId: salesReturns.productId })
+      .from(salesReturns)
+      .where(
+        and(
+          eq(salesReturns.isDeleted, false),
+          ne(salesReturns.status, "rejected"),
+          or(
+            inArray(salesReturns.salesEntryId, ids),
+            target.orderRef ? eq(salesReturns.externalOrderId, target.orderRef) : undefined
+          )
+        )
+      ),
+  ]);
+  const restock = new Map(taken.map((t) => [t.refId, -t.qty]));
+  return rows.map((r) => ({
+    id: r.id,
+    date: r.date,
+    productId: r.productId,
+    productName: r.productName?.trim() ?? "(tanpa produk)",
+    channelName: r.channelName ?? "-",
+    qty: r.qty,
+    gross: Number(r.gross),
+    discount: Number(r.discount ?? 0),
+    source: r.source ?? "manual",
+    orderRef: r.orderRef,
+    isDeleted: !!r.isDeleted,
+    isReturned: !!r.isReturned,
+    hasReturn: returns.some((x) => x.entryId === r.id || (x.orderId === r.orderRef && x.productId === r.productId)),
+    restock: restock.get(r.id) ?? 0,
+  }));
+}
 
 async function loadCatalog(): Promise<Catalog> {
   const [productRows, stockRows, channelRows, accountRows, categoryRows] = await Promise.all([
@@ -259,7 +399,7 @@ async function addWarnings(plan: Plan): Promise<Plan> {
   }
 
   const dates =
-    payload.kind === "sale" || payload.kind === "cash_new" || payload.kind === "cash_confirm"
+    payload.kind === "sale" || payload.kind === "cash_new" || payload.kind === "cash_confirm" || payload.kind === "sale_cancel"
       ? [payload.date]
       : payload.kind === "cash_edit"
         ? [payload.before.date, payload.after.date]
@@ -276,6 +416,7 @@ async function addWarnings(plan: Plan): Promise<Plan> {
 
 export async function runWriteTool(name: string, input: unknown, propose: (plan: Extract<Plan, { payload: unknown }>) => boolean): Promise<unknown> {
   if (name === "find_cash_transactions") return findCash(input);
+  if (name === "find_sales") return findSales(input);
   const catalog = await loadCatalog();
   if (name === "get_catalog") {
     return {
@@ -291,8 +432,10 @@ export async function runWriteTool(name: string, input: unknown, propose: (plan:
     if (name === "propose_sale") plan = planSale(input, catalog);
     else if (name === "propose_stock") plan = planStock(input, catalog);
     else if (name === "propose_cash") plan = planCash(input, catalog);
+    else if (name === "propose_cancel_sale") plan = planCancelSale(input, await loadSaleLines(cancelSaleInput.parse(input).saleId));
     else if (name === "propose_cash_edit") plan = planCashEdit(input, catalog, await loadCashRow(cashEditInput.parse(input).transactionId));
-    else plan = planCashConfirm(input, catalog, await loadCashRow(cashConfirmInput.parse(input).transactionId));
+    else if (name === "propose_cash_confirm") plan = planCashConfirm(input, catalog, await loadCashRow(cashConfirmInput.parse(input).transactionId));
+    else return { error: `Tool tidak dikenal: ${name}` };
   } catch (err) {
     // Tell the model which field was wrong so it can ask the owner.
     if (err instanceof z.ZodError) {

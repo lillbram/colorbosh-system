@@ -67,7 +67,7 @@ export function ReturnImportForm({
   async function handleFile(file: File) {
     setFileName(file.name);
     setPicks({});
-    const wb = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: false });
+    const wb = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: false, nodim: true });
     const sheet = wb.Sheets[wb.SheetNames[0]];
     const records = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { raw: false, defval: "" });
     setRows(

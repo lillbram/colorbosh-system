@@ -8,8 +8,8 @@ import { runMiu, writeRecap, type Recap } from "@/lib/miu/agent";
 import { describeMiuError, miuEnabled } from "@/lib/miu/client";
 import { executeProposal } from "@/lib/miu/execute";
 import { MAX_CONTENT, MAX_HISTORY, type ChatMessage } from "@/lib/miu/history";
-import { claimPending, finishPending, savePending } from "@/lib/miu/pending";
-import type { Card } from "@/lib/miu/plan";
+import { claimPending, finishPending, readPending, savePending } from "@/lib/miu/pending";
+import { amountMatches, type Card } from "@/lib/miu/plan";
 import { getRecapFacts } from "@/lib/recap";
 
 const NOT_ENABLED = "Miu belum aktif. Isi HELIPOD_AI_KEY di pengaturan server.";
@@ -65,10 +65,17 @@ const idSchema = z.string().uuid();
 const GONE = "Usulan ini sudah diproses atau kedaluwarsa (30 menit). Minta Miu menyiapkannya lagi.";
 
 /** "Konfirmasi" on a Miu card: the only path where Miu's proposals are saved. */
-export async function confirmMiu(id: string): Promise<{ ok: boolean; message: string }> {
+export async function confirmMiu(id: string, typedAmount = ""): Promise<{ ok: boolean; message: string; retry?: boolean }> {
   await requireRole("owner");
   const userId = await getCurrentUserId();
   if (!userId || !idSchema.safeParse(id).success) return { ok: false, message: GONE };
+
+  // Checked here, not only in the browser, before the card is used up.
+  const waiting = await readPending(id, userId);
+  if (!waiting) return { ok: false, message: GONE };
+  if (waiting.kind === "sale_cancel" && !amountMatches(String(typedAmount), waiting.amount)) {
+    return { ok: false, retry: true, message: "Nominal yang diketik tidak sama dengan di kartu." };
+  }
 
   const payload = await claimPending(id, userId, "processing");
   if (!payload) return { ok: false, message: GONE };
@@ -83,7 +90,7 @@ export async function confirmMiu(id: string): Promise<{ ok: boolean; message: st
   try {
     await finishPending(id, outcome.ok ? "done" : "failed", outcome.message);
     if (outcome.ok) {
-      await writeAuditLog(db, { entityType: "miu_action", entityId: id, action: "create", actorId: userId, diff: payload });
+      await writeAuditLog(db, { entityType: "miu_action", entityId: id, action: payload.kind === "sale_cancel" ? "delete" : "create", actorId: userId, diff: payload });
     }
   } catch (err) {
     // The record itself is already saved; don't report it as a failure.
