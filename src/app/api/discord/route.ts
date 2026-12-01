@@ -137,7 +137,8 @@ export async function POST(request: Request) {
       let out: { content: string; components?: unknown[] };
       try {
         out = await runTanya(q, userId);
-      } catch {
+      } catch (err) {
+        console.error("runTanya failed:", err);
         out = { content: "Gagal memproses, coba lagi." };
       }
       await edit(out);
