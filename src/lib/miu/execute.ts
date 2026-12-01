@@ -5,13 +5,13 @@
  */
 import { confirmCashTransaction } from "@/app/(dashboard)/cash-flow/receipt/actions";
 import { createManualCashTransaction, editManualCashTransaction } from "@/app/(dashboard)/cash-flow/actions";
-import { createManualSale, createPosOrder } from "@/app/(dashboard)/sales/actions";
+import { cancelPosOrder, cancelSalesEntry, createManualSale, createPosOrder } from "@/app/(dashboard)/sales/actions";
 import { addStockIn, confirmOpname, setOpeningStock } from "@/app/(dashboard)/stock/actions";
 import { db } from "@/db";
 import { formatIDR } from "@/lib/format";
 import { lockedMonthError } from "@/lib/month-lock";
 import type { CashFields, Payload } from "@/lib/miu/plan";
-import { loadCashRow } from "@/lib/miu/write-tools";
+import { loadCashRow, loadSaleLines } from "@/lib/miu/write-tools";
 import { todayJakarta } from "@/lib/period";
 import { getProductStock } from "@/lib/stock";
 
@@ -67,6 +67,22 @@ export async function executeProposal(p: Payload): Promise<Outcome> {
       if (result.error) return fail(result.error);
       const total = p.items.reduce((s, i) => s + i.qty * i.unitPrice, 0) - p.discount;
       return done(`Penjualan ${formatIDR(total)} tersimpan. ${await stockLine(p.items)}`);
+    }
+
+    case "sale_cancel": {
+      // Re-check against the database: the card may be older than the data.
+      const lines = await loadSaleLines(p.rows[0].id);
+      const active = lines.filter((l) => !l.isDeleted);
+      const same = p.rows.every((r) => active.some((l) => l.id === r.id && l.qty === r.qty));
+      const planned = new Set(p.rows.map((r) => r.id));
+      const total = active.filter((l) => planned.has(l.id)).reduce((s, l) => s + l.gross - l.discount, 0);
+      if (!same || Math.round(total) !== p.amount || (p.orderRef && active.length !== p.rows.length)) {
+        return fail("Penjualan sudah berubah sejak kartu dibuat. Minta Miu menyiapkannya lagi.");
+      }
+      const result = p.orderRef ? await cancelPosOrder(p.orderRef) : await cancelSalesEntry(p.rows[0].id);
+      if (result.error) return fail(result.error);
+      const stocked = p.rows.flatMap((r) => (r.productId ? [{ productId: r.productId, productName: r.productName }] : []));
+      return done(`Penjualan ${formatIDR(p.amount)} dibatalkan.${stocked.length ? ` ${await stockLine(stocked)}` : ""}`);
     }
 
     case "stock_in": {

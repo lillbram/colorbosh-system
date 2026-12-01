@@ -8,6 +8,7 @@ import { db, withTransaction } from "@/db";
 import { salesEntries, salesLiveSessions, channels, payoutSalesLink } from "@/db/schema";
 import { getCurrentUserId } from "@/lib/auth";
 import { lockedMonthError } from "@/lib/month-lock";
+import { markCancelled } from "@/lib/sales-cancel";
 import { todayJakarta } from "@/lib/period";
 import { recordSaleOut, restockWholeRowReturn, reverseSaleOut } from "@/lib/stock";
 import { withAudit, writeAuditLog } from "@/lib/audit";
@@ -216,6 +217,7 @@ export async function importSalesCsv(formData: FormData) {
               eq(salesEntries.channelId, parsed.data.channelId),
               eq(salesEntries.source, "live_bulk"),
               eq(salesEntries.isDeleted, false),
+              eq(salesEntries.isReturned, false),
               inArray(salesEntries.entryDate, replaceLiveDates)
             )
           );
@@ -362,8 +364,7 @@ export async function cancelSalesEntry(id: string) {
       { entityType: "sales_entry", entityId: id, action: "delete", actorId },
       async (tx) => {
         await assertNotReconciled(tx, [id]);
-        await tx.update(salesEntries).set({ isDeleted: true }).where(eq(salesEntries.id, id));
-        await reverseSaleOut(tx, [id], format(new Date(), "yyyy-MM-dd"), actorId);
+        await markCancelled(tx, [id], actorId, todayJakarta());
       }
     );
   } catch (err) {
@@ -434,12 +435,11 @@ export async function cancelPosOrder(orderRef: string) {
         const rows = await tx
           .select({ id: salesEntries.id })
           .from(salesEntries)
-          .where(eq(salesEntries.orderRef, orderRef));
-        if (rows.length === 0) throw new Error("Order tidak ditemukan");
+          .where(and(eq(salesEntries.orderRef, orderRef), eq(salesEntries.isDeleted, false)));
+        if (rows.length === 0) throw new Error("Order tidak ditemukan atau sudah dibatalkan");
         firstEntryId = rows[0].id;
         await assertNotReconciled(tx, rows.map((r) => r.id));
-        await tx.update(salesEntries).set({ isDeleted: true }).where(eq(salesEntries.orderRef, orderRef));
-        await reverseSaleOut(tx, rows.map((r) => r.id), format(new Date(), "yyyy-MM-dd"), actorId);
+        await markCancelled(tx, rows.map((r) => r.id), actorId, todayJakarta());
       }
     );
   } catch (err) {

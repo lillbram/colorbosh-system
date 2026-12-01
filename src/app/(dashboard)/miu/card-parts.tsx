@@ -87,6 +87,8 @@ export function CardActions({
   busy,
   disabled = false,
   confirmLabel = "Konfirmasi",
+  cancelLabel = "Batal",
+  destructive = false,
   onConfirm,
   onCancel,
 }: {
@@ -94,6 +96,8 @@ export function CardActions({
   busy?: boolean;
   disabled?: boolean;
   confirmLabel?: string;
+  cancelLabel?: string;
+  destructive?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -110,14 +114,14 @@ export function CardActions({
     );
   }
   return (
-    <div className="mt-3 flex gap-2">
-      <Button size="sm" disabled={busy || disabled} onClick={onConfirm}>
+    <div className="mt-3 flex flex-wrap gap-2">
+      <Button size="sm" variant={destructive ? "destructive" : "default"} disabled={busy || disabled} onClick={onConfirm}>
         <Check className="size-4" />
         {busy ? "Memproses…" : confirmLabel}
       </Button>
       <Button size="sm" variant="outline" disabled={busy} onClick={onCancel}>
         <X className="size-4" />
-        Batal
+        {cancelLabel}
       </Button>
     </div>
   );

@@ -2,7 +2,19 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { findOne } from "./miu/match";
 import { withCardNotes } from "./miu/history";
-import { planCash, planCashConfirm, planCashEdit, planSale, planStock, type CashRow, type Catalog, type Plan } from "./miu/plan";
+import {
+  amountMatches,
+  planCancelSale,
+  planCash,
+  planCashConfirm,
+  planCashEdit,
+  planSale,
+  planStock,
+  type CashRow,
+  type Catalog,
+  type Plan,
+  type SaleLine,
+} from "./miu/plan";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const catalog: Catalog = {
@@ -107,4 +119,34 @@ test("withCardNotes tells the model what happened to each card", () => {
   assert.equal(withCardNotes("hai"), "hai");
   const text = withCardNotes("Cek kartunya", [{ title: "Stok masuk", status: "done", message: "Tersimpan." }]);
   assert.match(text, /Stok masuk.*tersimpan — Tersimpan\./);
+});
+
+test("cancelling a sale shows what comes back and asks to retype the total", () => {
+  const line: SaleLine = {
+    id: id(50), date: "2026-11-30", productId: id(1), productName: "Cardigan kerah", channelName: "Shopee",
+    qty: 2, gross: 110000, discount: 10000, source: "pos", orderRef: "POS-1",
+    isDeleted: false, isReturned: false, hasReturn: false, restock: 2,
+  };
+  const other: SaleLine = { ...line, id: id(51), productName: "Cardigan Shopee", qty: 1, gross: 45000, discount: 0, restock: 0 };
+
+  const one = ok(planCancelSale({ saleId: line.id }, [line, other]));
+  assert.ok(one.payload.kind === "sale_cancel" && one.payload.orderRef === null && one.payload.rows.length === 1);
+  assert.equal(one.card.retypeAmount, 100000);
+  assert.ok(one.card.warnings.some((w) => /1 barang lain/.test(w)));
+
+  const whole = ok(planCancelSale({ saleId: line.id, wholeOrder: true }, [line, other]));
+  assert.ok(whole.payload.kind === "sale_cancel" && whole.payload.orderRef === "POS-1" && whole.payload.rows.length === 2);
+  assert.equal(whole.card.retypeAmount, 145000);
+
+  assert.ok(errorOf(planCancelSale({ saleId: line.id }, [])));
+  assert.ok(errorOf(planCancelSale({ saleId: line.id }, [{ ...line, isDeleted: true }])));
+  assert.match(errorOf(planCancelSale({ saleId: line.id }, [{ ...line, isReturned: true }])), /retur/);
+  assert.match(errorOf(planCancelSale({ saleId: line.id, wholeOrder: true }, [line, { ...other, hasReturn: true }])), /retur/);
+  assert.ok(errorOf(planCancelSale({ saleId: line.id, wholeOrder: true }, [{ ...line, source: "csv_import" }])));
+});
+
+test("amountMatches accepts only the same rupiah amount", () => {
+  for (const good of ["28693", "28.693", "Rp 28.693", "rp28693", " 28.693 "]) assert.ok(amountMatches(good, 28693), good);
+  for (const bad of ["", "28694", "28,693", "28693.00", "28.69.3", "-28693", "286930", "ya"]) assert.ok(!amountMatches(bad, 28693), bad);
+  assert.ok(amountMatches("1.250.000", 1250000));
 });

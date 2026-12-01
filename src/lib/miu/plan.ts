@@ -50,9 +50,23 @@ export type Payload =
   | { kind: "stock_count"; date: string; counts: { productId: string; productName: string; expected: number; physical: number }[] }
   | ({ kind: "cash_new" } & CashFields)
   | { kind: "cash_edit"; id: string; before: CashFields; after: CashFields }
-  | { kind: "cash_confirm"; id: string; date: string; amount: number };
+  | { kind: "cash_confirm"; id: string; date: string; amount: number }
+  | {
+      kind: "sale_cancel";
+      /** Set when a whole cashier order is cancelled at once. */
+      orderRef: string | null;
+      date: string;
+      amount: number;
+      rows: { id: string; productId: string | null; productName: string; qty: number }[];
+    };
 
-export type Card = { title: string; lines: { label: string; value: string }[]; warnings: string[] };
+export type Card = {
+  title: string;
+  lines: { label: string; value: string }[];
+  warnings: string[];
+  /** Destructive cards: the owner must retype this amount before confirming. */
+  retypeAmount?: number;
+};
 
 export type Plan = { payload: Payload; card: Card; error?: undefined } | { error: string };
 
@@ -359,4 +373,77 @@ export function planCashConfirm(raw: unknown, catalog: Catalog, row: CashRow | u
       warnings: [],
     },
   };
+}
+
+export type SaleLine = {
+  id: string;
+  date: string;
+  productId: string | null;
+  productName: string;
+  channelName: string;
+  qty: number;
+  gross: number;
+  discount: number;
+  source: string;
+  orderRef: string | null;
+  isDeleted: boolean;
+  isReturned: boolean;
+  hasReturn: boolean;
+  /** Pieces that go back to stock: what the sale actually took out. */
+  restock: number;
+};
+
+export const cancelSaleInput = z.object({ saleId: z.string().uuid(), wholeOrder: z.boolean().optional() });
+
+/** `lines` is the chosen sale plus the other rows of its order, if any. */
+export function planCancelSale(raw: unknown, lines: SaleLine[]): Plan {
+  const input = cancelSaleInput.parse(raw);
+  const target = lines.find((l) => l.id === input.saleId);
+  if (!target) return { error: "Penjualan tidak ditemukan. Cari dulu dengan find_sales." };
+  if (target.isDeleted) return { error: "Penjualan itu sudah dibatalkan." };
+  const siblings = lines.filter((l) => !l.isDeleted && target.orderRef && l.orderRef === target.orderRef);
+  if (input.wholeOrder && (target.source !== "pos" || !target.orderRef)) {
+    return { error: "Hanya order Kasir yang bisa dibatalkan sekaligus. Batalkan per barang." };
+  }
+  const rows = input.wholeOrder ? siblings : [target];
+  if (rows.some((r) => r.isReturned || r.hasReturn)) {
+    return { error: "Penjualan ini punya retur, jadi tidak bisa dibatalkan." };
+  }
+
+  const amount = Math.round(rows.reduce((s, r) => s + r.gross - r.discount, 0));
+  const restocked = rows.filter((r) => r.restock > 0);
+  const others = siblings.length - rows.length;
+  return {
+    payload: {
+      kind: "sale_cancel",
+      orderRef: input.wholeOrder ? target.orderRef : null,
+      date: target.date,
+      amount,
+      rows: rows.map((r) => ({ id: r.id, productId: r.productId, productName: r.productName, qty: r.qty })),
+    },
+    card: {
+      title: input.wholeOrder ? "Batalkan order Kasir" : "Batalkan penjualan",
+      lines: [
+        ...rows.map((r) => ({ label: r.productName, value: `${r.qty} pcs · ${formatIDR(r.gross - r.discount)}` })),
+        { label: "Channel", value: target.channelName },
+        { label: "Tanggal", value: formatDate(target.date) },
+        { label: "Total yang dibatalkan", value: formatIDR(amount) },
+        {
+          label: "Stok kembali",
+          value: restocked.length ? restocked.map((r) => `${r.productName} +${r.restock}`).join(", ") : "tidak ada",
+        },
+      ],
+      warnings: [
+        "Pembatalan tidak bisa diurungkan.",
+        ...(others > 0 ? [`Order ini punya ${others} barang lain yang tetap tercatat.`] : []),
+      ],
+      retypeAmount: amount,
+    },
+  };
+}
+
+/** "28.693" or "Rp 28.693" match 28693. Anything else, including decimals, does not. */
+export function amountMatches(typed: string, expected: number): boolean {
+  const text = typed.trim().replace(/^rp\.?\s*/i, "");
+  return /^(\d+|\d{1,3}(\.\d{3})+)$/.test(text) && Number(text.replace(/\./g, "")) === expected;
 }

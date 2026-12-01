@@ -159,10 +159,14 @@ export function MiuChat({ enabled, lookups, today }: { enabled: boolean; lookups
     );
   }
 
-  async function decide(id: string, action: "confirm" | "cancel") {
-    updateCard(id, { busy: true });
+  async function decide(id: string, action: "confirm" | "cancel", typed: string) {
+    updateCard(id, { busy: true, hint: undefined });
     try {
-      const res = await (action === "confirm" ? confirmMiu(id) : cancelMiu(id));
+      const res = await (action === "confirm" ? confirmMiu(id, typed) : cancelMiu(id));
+      if ("retry" in res && res.retry) {
+        updateCard(id, { busy: false, hint: res.message });
+        return;
+      }
       const status = !res.ok ? "failed" : action === "confirm" ? "done" : "cancelled";
       updateCard(id, { busy: false, status, message: res.message });
     } catch {
@@ -244,7 +248,7 @@ export function MiuChat({ enabled, lookups, today }: { enabled: boolean; lookups
             )}
           </div>
           {m.cards?.map((c) => (
-            <MiuCard key={c.id} item={c} onDecide={(action) => decide(c.id, action)} />
+            <MiuCard key={c.id} item={c} onDecide={(action, typed) => decide(c.id, action, typed)} />
           ))}
           {m.upload && (
             <UploadCard
