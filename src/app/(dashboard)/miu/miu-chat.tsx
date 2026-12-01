@@ -5,20 +5,31 @@ import { Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { trimHistory, type ChatMessage } from "@/lib/miu/history";
 import { cn } from "@/lib/utils";
-import { askFinance } from "./actions";
-
-type Msg = { role: "user" | "assistant"; content: string };
+import { askMiu } from "./actions";
 
 const EXAMPLES = [
   "Berapa laba bersih bulan lalu?",
-  "Modal berjalan sekarang berapa?",
-  "Gaji bulan ini sudah dibayar berapa?",
+  "Kenapa laba bulan lalu naik atau turun?",
+  "Produk apa yang paling untung bulan lalu?",
+  "Pengeluaran terbesar bulan lalu apa saja?",
   "Stok apa yang mau habis?",
 ];
 
-export function AskChat({ enabled }: { enabled: boolean }) {
-  const [messages, setMessages] = useState<Msg[]>([]);
+/** Renders **bold** only; everything else stays plain text (never raw HTML). */
+function Answer({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(/(\*\*[^*\n]+\*\*)/g).map((part, i) =>
+        part.startsWith("**") && part.endsWith("**") && part.length > 4 ? <strong key={i}>{part.slice(2, -2)}</strong> : part
+      )}
+    </>
+  );
+}
+
+export function MiuChat({ enabled }: { enabled: boolean }) {
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -27,14 +38,18 @@ export function AskChat({ enabled }: { enabled: boolean }) {
   function send(text: string) {
     const question = text.trim();
     if (!question || isPending) return;
-    const next = [...messages, { role: "user" as const, content: question }];
+    const next: ChatMessage[] = [...messages, { role: "user", content: question }];
     setMessages(next);
     setInput("");
     setError(null);
     startTransition(async () => {
-      const res = await askFinance(next);
-      if (res.ok) setMessages((m) => [...m, { role: "assistant", content: res.answer }]);
-      else setError(res.error);
+      try {
+        const res = await askMiu(trimHistory(next));
+        if (res.ok) setMessages((m) => [...m, { role: "assistant", content: res.answer }]);
+        else setError(res.error);
+      } catch {
+        setError("Koneksi terputus. Coba kirim lagi.");
+      }
       setTimeout(() => bottom.current?.scrollIntoView({ behavior: "smooth" }), 50);
     });
   }
@@ -42,29 +57,40 @@ export function AskChat({ enabled }: { enabled: boolean }) {
   if (!enabled) {
     return (
       <Card className="max-w-xl p-4 text-sm text-muted">
-        Fitur ini belum aktif. Isi variabel <code className="rounded bg-black/5 px-1">ANTHROPIC_API_KEY</code> di
-        pengaturan server (Vercel), lalu deploy ulang.
+        Miu belum aktif. Isi variabel <code className="rounded bg-black/5 px-1">HELIPOD_AI_KEY</code> di pengaturan
+        server (Vercel), lalu deploy ulang.
       </Card>
     );
   }
 
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-3">
-      {messages.length === 0 && (
+      {messages.length === 0 ? (
         <Card className="space-y-2 p-4">
-          <p className="text-sm text-muted">Contoh pertanyaan:</p>
+          <p className="text-sm text-muted">Halo, aku Miu. Contoh pertanyaan:</p>
           <div className="flex flex-wrap gap-2">
             {EXAMPLES.map((q) => (
               <button
                 key={q}
                 onClick={() => send(q)}
-                className="rounded-full border border-border px-3 py-1 text-sm text-ink hover:bg-canvas"
+                className="rounded-full border border-border px-3 py-1 text-left text-sm text-ink hover:bg-canvas"
               >
                 {q}
               </button>
             ))}
           </div>
         </Card>
+      ) : (
+        <button
+          onClick={() => {
+            setMessages([]);
+            setError(null);
+          }}
+          disabled={isPending}
+          className="self-end text-xs text-muted underline disabled:opacity-50"
+        >
+          Mulai obrolan baru
+        </button>
       )}
 
       {messages.map((m, i) => (
@@ -75,10 +101,10 @@ export function AskChat({ enabled }: { enabled: boolean }) {
             m.role === "user" ? "self-end bg-primary-500 text-white" : "self-start bg-white text-ink shadow-sm"
           )}
         >
-          {m.content}
+          {m.role === "assistant" ? <Answer text={m.content} /> : m.content}
         </div>
       ))}
-      {isPending && <p className="self-start text-sm text-muted">Mengecek data…</p>}
+      {isPending && <p className="self-start text-sm text-muted">Miu sedang mengecek data…</p>}
       {error && <p className="text-sm text-danger">{error}</p>}
       <div ref={bottom} />
 
@@ -92,7 +118,7 @@ export function AskChat({ enabled }: { enabled: boolean }) {
         <Input
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Tanya sesuatu tentang keuangan…"
+          placeholder="Tanya Miu…"
           maxLength={500}
           className="bg-white"
         />
