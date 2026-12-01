@@ -24,7 +24,7 @@ function tool(name: string, description: string, parameters: Record<string, unkn
   return { type: "function", function: { name, description, parameters } };
 }
 
-/** Read-only. Phase 2 adds write proposals that need the owner's confirmation. */
+/** Read-only. Tools that prepare records live in write-tools.ts. */
 export const MIU_TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
   ...ASK_TOOLS.map((t) => tool(t.name, t.description ?? "", t.input_schema as Record<string, unknown>)),
   tool("get_today", "Penjualan hari ini dan saldo kas saat ini beserta tanggal terakhir kas dicatat.", {
