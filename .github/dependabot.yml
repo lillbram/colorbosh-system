@@ -1,0 +1,8 @@
+version: 2
+updates:
+  # xlsx is a local file in vendor/, so Dependabot cannot update it.
+  # Check docs.sheetjs.com for new releases by hand.
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: weekly

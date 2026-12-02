@@ -21,6 +21,11 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+      - run: npm test
+      # Report only for now: zod 3.x has a high advisory that is fixed only in 4.x.
+      # Remove continue-on-error once zod is upgraded.
+      - run: npm audit --omit=dev --audit-level=high
+        continue-on-error: true
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run build
