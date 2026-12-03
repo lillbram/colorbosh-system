@@ -81,8 +81,11 @@ export async function proxy(request: NextRequest) {
   return response;
 }
 
+// Only the real public files skip the login check, each named exactly. Never
+// skip by file extension: /sales/x.png matches the /sales/[id] page, so its
+// Server Actions would be callable without logging in.
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|sw.js|offline.html|icons/|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!_next/static|_next/image|favicon\\.ico$|manifest\\.webmanifest$|sw\\.js$|offline\\.html$|logo\\.svg$|icons/[\\w-]+\\.png$).*)",
   ],
 };
