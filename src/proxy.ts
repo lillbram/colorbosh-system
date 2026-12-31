@@ -15,6 +15,8 @@ export async function proxy(request: NextRequest) {
   // DISABLED: Discord is no longer used.
   // // Discord calls this endpoint server-to-server; the route verifies Discord's signature itself.
   // if (request.nextUrl.pathname === "/api/discord") return NextResponse.next();
+  // Claude calls this without a login session; the route checks its own bearer token.
+  if (request.nextUrl.pathname === "/api/mcp") return NextResponse.next();
   let response = NextResponse.next({ request });
   // Login without "Ingat perangkat ini" → auth cookies stay session-only.
   const sessionOnly = request.cookies.get("cb_session_only")?.value === "1";
