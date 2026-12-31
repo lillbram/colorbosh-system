@@ -21,6 +21,8 @@ import { formatDate, formatIDR } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ManualEntryDialog } from "./manual-entry-dialog";
 import { ConfirmDraftButton } from "./confirm-draft-button";
+import { ExportButton } from "./export-button";
+import { todayJakarta } from "@/lib/period";
 import { deleteManualCashTransaction } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -161,7 +163,20 @@ export default async function CashFlowPage({
               </Link>
             ))}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <ExportButton
+              rows={rows.map((t) => ({
+                txnDate: String(t.txnDate),
+                account: t.accountName ?? "",
+                direction: t.direction,
+                category: t.categoryName ?? "",
+                description: t.description ?? "",
+                amount: Number(t.amount),
+                draft: t.status === "draft",
+              }))}
+              balances={balances.map((b) => ({ name: b.name, balance: b.balance }))}
+              fileSuffix={todayJakarta()}
+            />
             <Button variant="outline" size="sm" asChild>
               <Link href="/cash-flow/bank-import">
                 <Landmark className="size-4" />
